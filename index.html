@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neural BG Remover — Offline AI</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- MediaPipe Selfie Segmentation -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;400;600&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --neon-blue: #00f0ff;
+      --neon-pink: #ff2079;
+      --neon-green: #00ff88;
+      --dark-bg: #050a12;
+      --darker-bg: #030609;
+      --panel-bg: rgba(0, 240, 255, 0.03);
+      --border-glow: rgba(0, 240, 255, 0.3);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Rajdhani', sans-serif;
+      background-color: var(--dark-bg);
+      color: #c0e8f0;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Animated grid background */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Radial glow at top */
+    body::after {
+      content: '';
+      position: fixed;
+      top: -200px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 800px;
+      height: 400px;
+      background: radial-gradient(ellipse, rgba(0, 240, 255, 0.08) 0%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px 16px 60px;
+    }
+
+    /* ── Header ── */
+    .logo-text {
+      font-family: 'Orbitron', monospace;
+      font-weight: 900;
+      font-size: clamp(1.4rem, 5vw, 2.4rem);
+      background: linear-gradient(135deg, var(--neon-blue) 0%, #6af7ff 50%, var(--neon-pink) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: 0.04em;
+      line-height: 1.1;
+      text-shadow: none;
+      filter: drop-shadow(0 0 18px rgba(0,240,255,0.45));
+    }
+
+    .tagline {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 0.72rem;
+      color: var(--neon-green);
+      letter-spacing: 0.18em;
+      margin-top: 4px;
+      opacity: 0.8;
+    }
+
+    /* ── Panel ── */
+    .panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--border-glow);
+      border-radius: 4px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .panel::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(0,240,255,0.04) 0%, transparent 60%);
+      pointer-events: none;
+    }
+
+    /* Corner decorations */
+    .corner {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-color: var(--neon-blue);
+      border-style: solid;
+      opacity: 0.7;
+    }
+    .corner-tl { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .corner-tr { top: -1px; right: -1px; border-width: 2px 2px 0 0; }
+    .corner-bl { bottom: -1px; left: -1px; border-width: 0 0 2px 2px; }
+    .corner-br { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+    /* ── Upload Zone ── */
+    .upload-zone {
+      border: 2px dashed rgba(0, 240, 255, 0.25);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      background: rgba(0,240,255,0.02);
+      position: relative;
+      overflow: hidden;
+      min-height: 180px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .upload-zone:hover, .upload-zone.drag-over {
+      border-color: var(--neon-blue);
+      background: rgba(0, 240, 255, 0.06);
+      box-shadow: 0 0 30px rgba(0, 240, 255, 0.1) inset;
+    }
+
+    .upload-zone::after {
+      content: '';
+      position: absolute;
+      top: -50%;
+      left: -50%;
+      width: 200%;
+      height: 200%;
+      background: conic-gradient(from 0deg, transparent 0deg, rgba(0,240,255,0.05) 60deg, transparent 120deg);
+      animation: spin-bg 8s linear infinite;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .upload-zone:hover::after { opacity: 1; }
+
+    @keyframes spin-bg {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .upload-icon {
+      font-size: 3rem;
+      line-height: 1;
+      filter: drop-shadow(0 0 12px var(--neon-blue));
+      animation: float 3s ease-in-out infinite;
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-8px); }
+    }
+
+    /* ── Preview image (hidden input helper) ── */
+    #hiddenImg {
+      display: none;
+      pointer-events: none;
+      position: absolute;
+      opacity: 0;
+    }
+
+    /* ── Preview shown after upload ── */
+    #previewContainer {
+      display: none;
+      position: relative;
+    }
+
+    #previewImg {
+      width: 100%;
+      max-height: 340px;
+      object-fit: contain;
+      border-radius: 2px;
+      display: block;
+    }
+
+    .preview-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.12em;
+      color: var(--neon-green);
+      background: rgba(0,0,0,0.7);
+      padding: 3px 8px;
+      border: 1px solid rgba(0,255,136,0.3);
+      border-radius: 2px;
+    }
+
+    /* ── Glow Button ── */
+    .btn-glow {
+      font-family: 'Orbitron', monospace;
+      font-weight: 700;
+      font-size: 0.85rem;
+      letter-spacing: 0.12em;
+      color: var(--dark-bg);
+      background: linear-gradient(135deg, var(--neon-blue), #4df0ff);
+      border: none;
+      border-radius: 3px;
+      padding: 14px 32px;
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+      transition: all 0.3s ease;
+      box-shadow:
+        0 0 20px rgba(0, 240, 255, 0.4),
+        0 0 60px rgba(0, 240, 255, 0.15),
+        inset 0 1px 0 rgba(255,255,255,0.2);
+      text-transform: uppercase;
+      width: 100%;
+    }
+
+    .btn-glow:hover {
+      transform: translateY(-2px);
+      box-shadow:
+        0 0 30px rgba(0, 240, 255, 0.6),
+        0 0 80px rgba(0, 240, 255, 0.25),
+        inset 0 1px 0 rgba(255,255,255,0.3);
+    }
+
+    .btn-glow:active { transform: translateY(0); }
+    .btn-glow:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-glow::before {
+      content: '';
+      position: absolute;
+      top: 0; left: -100%;
+      width: 100%; height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+      transition: left 0.5s;
+    }
+    .btn-glow:hover::before { left: 100%; }
+
+    .btn-download {
+      font-family: 'Orbitron', monospace;
+      font-weight: 700;
+      font-size: 0.8rem;
+      letter-spacing: 0.1em;
+      color: var(--neon-green);
+      background: transparent;
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      border-radius: 3px;
+      padding: 12px 28px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 0 15px rgba(0, 255, 136, 0.1);
+      text-transform: uppercase;
+    }
+    .btn-download:hover {
+      background: rgba(0, 255, 136, 0.08);
+      border-color: var(--neon-green);
+      box-shadow: 0 0 25px rgba(0, 255, 136, 0.25);
+      transform: translateY(-2px);
+    }
+
+    .btn-reset {
+      font-family: 'Orbitron', monospace;
+      font-size: 0.72rem;
+      letter-spacing: 0.1em;
+      color: rgba(192,232,240,0.5);
+      background: transparent;
+      border: 1px solid rgba(192,232,240,0.15);
+      border-radius: 3px;
+      padding: 10px 20px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      text-transform: uppercase;
+    }
+    .btn-reset:hover {
+      color: var(--neon-pink);
+      border-color: rgba(255,32,121,0.4);
+      box-shadow: 0 0 15px rgba(255,32,121,0.1);
+    }
+
+    /* ── Status ── */
+    .status-bar {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      padding: 10px 16px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      display: none;
+    }
+
+    .status-bar.processing {
+      display: block;
+      color: var(--neon-blue);
+      border-color: rgba(0, 240, 255, 0.2);
+      background: rgba(0, 240, 255, 0.04);
+      animation: pulse-status 1.4s ease-in-out infinite;
+    }
+
+    .status-bar.success {
+      display: block;
+      color: var(--neon-green);
+      border-color: rgba(0, 255, 136, 0.2);
+      background: rgba(0, 255, 136, 0.04);
+    }
+
+    .status-bar.error {
+      display: block;
+      color: var(--neon-pink);
+      border-color: rgba(255, 32, 121, 0.3);
+      background: rgba(255, 32, 121, 0.04);
+    }
+
+    @keyframes pulse-status {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    /* ── Progress Bar ── */
+    .progress-track {
+      height: 2px;
+      background: rgba(0,240,255,0.1);
+      border-radius: 2px;
+      overflow: hidden;
+      display: none;
+    }
+
+    .progress-track.active { display: block; }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+      border-radius: 2px;
+      width: 0%;
+      transition: width 0.4s ease;
+      box-shadow: 0 0 10px var(--neon-blue);
+      animation: progress-shimmer 1.5s ease-in-out infinite;
+    }
+
+    @keyframes progress-shimmer {
+      0%, 100% { filter: brightness(1); }
+      50% { filter: brightness(1.4); }
+    }
+
+    /* ── Canvas Result ── */
+    #resultSection { display: none; }
+
+    .canvas-wrapper {
+      background:
+        linear-gradient(45deg, #1a1a1a 25%, transparent 25%),
+        linear-gradient(-45deg, #1a1a1a 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1a1a1a 75%),
+        linear-gradient(-45deg, transparent 75%, #1a1a1a 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+      background-color: #111;
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      min-height: 200px;
+      border: 1px solid rgba(0,240,255,0.12);
+    }
+
+    #outputCanvas {
+      max-width: 100%;
+      max-height: 420px;
+      border-radius: 2px;
+      object-fit: contain;
+      display: block;
+      filter: drop-shadow(0 8px 30px rgba(0,240,255,0.15));
+    }
+
+    /* ── Section labels ── */
+    .section-label {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.2em;
+      color: rgba(0, 240, 255, 0.5);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-label::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, rgba(0,240,255,0.2), transparent);
+    }
+
+    /* ── Divider ── */
+    .divider {
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(0,240,255,0.15), transparent);
+    }
+
+    /* ── Features list ── */
+    .feature-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border: 1px solid rgba(0,240,255,0.15);
+      border-radius: 20px;
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.08em;
+      color: rgba(192,232,240,0.6);
+      background: rgba(0,240,255,0.03);
+    }
+
+    .dot-green { color: var(--neon-green); }
+    .dot-blue { color: var(--neon-blue); }
+
+    /* ── Scanline overlay ── */
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0, 0, 0, 0.08) 2px,
+        rgba(0, 0, 0, 0.08) 4px
+      );
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    /* ── Flicker animation on logo ── */
+    @keyframes flicker {
+      0%, 96%, 98%, 100% { opacity: 1; }
+      97%, 99% { opacity: 0.7; }
+    }
+    .logo-text { animation: flicker 6s infinite; }
+
+    /* Spinner for processing */
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(0,240,255,0.2);
+      border-top-color: var(--neon-blue);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Responsive tweaks ── */
+    @media (min-width: 640px) {
+      .action-row { flex-direction: row !important; }
+      .btn-glow { width: auto; flex: 1; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="scanlines"></div>
+
+<!-- Hidden image used by MediaPipe -->
+<img id="hiddenImg" crossorigin="anonymous" alt="" />
+
+<div class="container">
+
+  <!-- ══════════════ HEADER ══════════════ -->
+  <header class="mb-8 pt-4">
+    <div class="flex items-start justify-between flex-wrap gap-4">
+      <div>
+        <div class="logo-text">Neural BG Remover</div>
+        <div class="tagline">▸ GOOGLE MEDIAPIPE · 100% OFFLINE · BROWSER-BASED AI</div>
+      </div>
+      <div class="flex flex-col items-end gap-1 mt-1">
+        <span class="feature-pill"><span class="dot-green">●</span> No Server</span>
+        <span class="feature-pill"><span class="dot-green">●</span> No Upload</span>
+        <span class="feature-pill"><span class="dot-blue">◆</span> PNG + Alpha</span>
+      </div>
+    </div>
+
+    <!-- Decorative line under header -->
+    <div class="mt-5" style="height:1px; background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink), transparent); opacity:0.4;"></div>
+  </header>
+
+  <!-- ══════════════ MAIN PANEL ══════════════ -->
+  <div class="panel p-5 mb-5">
+    <div class="corner corner-tl"></div>
+    <div class="corner corner-tr"></div>
+    <div class="corner corner-bl"></div>
+    <div class="corner corner-br"></div>
+
+    <!-- STEP 1: Upload -->
+    <div class="section-label mb-3">01 // Select Image</div>
+
+    <!-- Upload zone (hidden when image loaded) -->
+    <div id="uploadZone" class="upload-zone p-6 mb-5" onclick="document.getElementById('fileInput').click();">
+      <input type="file" id="fileInput" accept="image/*" class="hidden" />
+      <div class="upload-icon mb-3">🖼️</div>
+      <p style="font-family:'Orbitron',monospace; font-size:0.8rem; letter-spacing:0.1em; color:var(--neon-blue);">
+        TAP TO SELECT IMAGE
+      </p>
+      <p style="font-family:'Share Tech Mono',monospace; font-size:0.68rem; letter-spacing:0.08em; color:rgba(192,232,240,0.4); margin-top:6px;">
+        JPG · PNG · WEBP · GIF · BMP
+      </p>
+      <p style="font-family:'Share Tech Mono',monospace; font-size:0.65rem; color:rgba(192,232,240,0.3); margin-top:10px;">
+        or drag &amp; drop anywhere
+      </p>
+    </div>
+
+    <!-- Preview (shown after upload) -->
+    <div id="previewContainer" class="mb-5 relative rounded" style="overflow:hidden; border:1px solid rgba(0,240,255,0.2);">
+      <img id="previewImg" src="" alt="Preview" />
+      <div class="preview-badge">✓ IMAGE LOADED</div>
+    </div>
+
+    <!-- STEP 2: Action Buttons -->
+    <div class="section-label mb-3">02 // Process</div>
+
+    <div class="action-row flex flex-col gap-3 mb-4">
+      <button id="removeBtn" class="btn-glow" disabled onclick="removeBackground()">
+        ✦ Remove Background ✦
+      </button>
+      <button id="resetBtn" class="btn-reset" onclick="resetAll()" style="display:none;">
+        ↺ Reset
+      </button>
+    </div>
+
+    <!-- Status Bar -->
+    <div id="statusBar" class="status-bar mb-3"></div>
+
+    <!-- Progress Bar -->
+    <div id="progressTrack" class="progress-track mb-2">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- ══════════════ RESULT PANEL ══════════════ -->
+  <div id="resultSection" class="panel p-5">
+    <div class="corner corner-tl"></div>
+    <div class="corner corner-tr"></div>
+    <div class="corner corner-bl"></div>
+    <div class="corner corner-br"></div>
+
+    <div class="section-label mb-4">03 // Result — Transparent Background</div>
+
+    <div class="canvas-wrapper mb-5">
+      <canvas id="outputCanvas"></canvas>
+    </div>
+
+    <!-- Download row -->
+    <div class="flex flex-wrap gap-3 items-center justify-between">
+      <div style="font-family:'Share Tech Mono',monospace; font-size:0.68rem; color:rgba(192,232,240,0.4); letter-spacing:0.06em;">
+        ▸ Background removed · Full resolution · RGBA PNG
+      </div>
+      <button class="btn-download" onclick="downloadResult()">
+        ↓ Download HD PNG
+      </button>
+    </div>
+  </div>
+
+  <!-- ══════════════ FOOTER ══════════════ -->
+  <footer class="mt-8 text-center" style="font-family:'Share Tech Mono',monospace; font-size:0.62rem; letter-spacing:0.1em; color:rgba(192,232,240,0.2);">
+    NEURAL BG REMOVER · POWERED BY GOOGLE MEDIAPIPE · ALL PROCESSING DONE LOCALLY IN YOUR BROWSER
+  </footer>
+
+</div><!-- /container -->
+
+<script>
+  // ═══════════════════════════════════════════════
+  //  STATE
+  // ═══════════════════════════════════════════════
+  let segmenter = null;
+  let isModelReady = false;
+  let isProcessing = false;
+  let uploadedFileName = 'output';
+
+  const fileInput       = document.getElementById('fileInput');
+  const uploadZone      = document.getElementById('uploadZone');
+  const previewImg      = document.getElementById('previewImg');
+  const previewContainer= document.getElementById('previewContainer');
+  const hiddenImg       = document.getElementById('hiddenImg');
+  const removeBtn       = document.getElementById('removeBtn');
+  const resetBtn        = document.getElementById('resetBtn');
+  const statusBar       = document.getElementById('statusBar');
+  const progressTrack   = document.getElementById('progressTrack');
+  const progressFill    = document.getElementById('progressFill');
+  const resultSection   = document.getElementById('resultSection');
+  const outputCanvas    = document.getElementById('outputCanvas');
+
+  // ═══════════════════════════════════════════════
+  //  DRAG & DROP
+  // ═══════════════════════════════════════════════
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    uploadZone.classList.add('drag-over');
+  });
+  document.addEventListener('dragleave', () => {
+    uploadZone.classList.remove('drag-over');
+  });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('drag-over');
+    const files = e.dataTransfer.files;
+    if (files.length > 0 && files[0].type.startsWith('image/')) {
+      handleFile(files[0]);
+    }
+  });
+
+  // ═══════════════════════════════════════════════
+  //  FILE INPUT CHANGE
+  // ═══════════════════════════════════════════════
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) handleFile(file);
+  });
+
+  function handleFile(file) {
+    // Store filename for download
+    uploadedFileName = file.name.replace(/\.[^/.]+$/, '') + '_no_bg';
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target.result;
+
+      // Show preview
+      previewImg.src = dataUrl;
+      previewContainer.style.display = 'block';
+      uploadZone.style.display = 'none';
+
+      // Set hidden img for MediaPipe
+      hiddenImg.src = dataUrl;
+      hiddenImg.onload = () => {
+        removeBtn.disabled = false;
+        resetBtn.style.display = 'inline-flex';
+        setStatus('ready');
+      };
+    };
+    reader.readAsDataURL(file);
+
+    // Hide old result
+    resultSection.style.display = 'none';
+    clearStatus();
+  }
+
+  // ═══════════════════════════════════════════════
+  //  MEDIAPIPE INIT
+  // ═══════════════════════════════════════════════
+  async function initModel() {
+    if (segmenter) return;
+
+    setStatus('loading');
+    setProgress(15);
+
+    segmenter = new SelfieSegmentation({
+      locateFile: (file) => {
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+      }
+    });
+
+    segmenter.setOptions({
+      modelSelection: 1,   // 1 = general (landscape), 0 = general
+      selfieMode: false
+    });
+
+    segmenter.onResults(onSegmentationResults);
+
+    // Initialize the model by calling initialize()
+    await segmenter.initialize();
+    isModelReady = true;
+    setProgress(40);
+  }
+
+  // ═══════════════════════════════════════════════
+  //  MAIN - REMOVE BACKGROUND
+  // ═══════════════════════════════════════════════
+  async function removeBackground() {
+    if (isProcessing) return;
+    isProcessing = true;
+    removeBtn.disabled = true;
+    resultSection.style.display = 'none';
+
+    try {
+      // Step 1 — Load model if not ready
+      if (!isModelReady) {
+        await initModel();
+      } else {
+        setStatus('loading');
+        setProgress(40);
+      }
+
+      setStatus('processing');
+      setProgress(60);
+
+      // Step 2 — Send image to MediaPipe
+      // hiddenImg must be fully loaded
+      await segmenter.send({ image: hiddenImg });
+
+      // onSegmentationResults handles the rest
+
+    } catch (err) {
+      console.error('[BG Remover] Error:', err);
+      setStatus('error', '⚠ ' + (err.message || 'An error occurred. Please try again.'));
+      setProgress(0);
+      isProcessing = false;
+      removeBtn.disabled = false;
+    }
+  }
+
+  // ═══════════════════════════════════════════════
+  //  MEDIAPIPE CALLBACK
+  // ═══════════════════════════════════════════════
+  function onSegmentationResults(results) {
+    try {
+      setProgress(85);
+
+      const w = hiddenImg.naturalWidth  || hiddenImg.width;
+      const h = hiddenImg.naturalHeight || hiddenImg.height;
+
+      outputCanvas.width  = w;
+      outputCanvas.height = h;
+
+      const ctx = outputCanvas.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Draw the original image at full resolution
+      ctx.drawImage(results.image, 0, 0, w, h);
+
+      // 2. Apply mask: keep only foreground (person/subject)
+      //    destination-in: existing canvas content is kept where new draw overlaps
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(results.segmentationMask, 0, 0, w, h);
+
+      // 3. Reset composite
+      ctx.globalCompositeOperation = 'source-over';
+
+      setProgress(100);
+
+      // Show result section with animation
+      resultSection.style.display = 'block';
+      resultSection.style.opacity = '0';
+      resultSection.style.transform = 'translateY(12px)';
+      resultSection.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
+      setTimeout(() => {
+        resultSection.style.opacity = '1';
+        resultSection.style.transform = 'translateY(0)';
+        resultSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 50);
+
+      setStatus('success', '✓ Background removed successfully · ' + w + ' × ' + h + 'px');
+
+    } catch (err) {
+      console.error('[BG Remover] Canvas error:', err);
+      setStatus('error', '⚠ Canvas processing failed: ' + err.message);
+    } finally {
+      isProcessing = false;
+      removeBtn.disabled = false;
+      setTimeout(() => setProgress(0), 800);
+    }
+  }
+
+  // ═══════════════════════════════════════════════
+  //  DOWNLOAD
+  // ═══════════════════════════════════════════════
+  function downloadResult() {
+    const link = document.createElement('a');
+    link.download = uploadedFileName + '.png';
+    link.href = outputCanvas.toDataURL('image/png');
+    link.click();
+  }
+
+  // ═══════════════════════════════════════════════
+  //  RESET
+  // ═══════════════════════════════════════════════
+  function resetAll() {
+    previewContainer.style.display = 'none';
+    uploadZone.style.display = 'flex';
+    resultSection.style.display = 'none';
+    removeBtn.disabled = true;
+    resetBtn.style.display = 'none';
+    fileInput.value = '';
+    hiddenImg.src = '';
+    previewImg.src = '';
+    clearStatus();
+    setProgress(0);
+    isProcessing = false;
+    uploadedFileName = 'output';
+    // Clear canvas
+    const ctx = outputCanvas.getContext('2d');
+    ctx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+  }
+
+  // ═══════════════════════════════════════════════
+  //  UI HELPERS
+  // ═══════════════════════════════════════════════
+  function setStatus(type, msg) {
+    statusBar.className = 'status-bar';
+    progressTrack.className = 'progress-track';
+
+    if (type === 'loading') {
+      statusBar.innerHTML = '<span class="spinner"></span> Initializing AI model — downloading WASM & weights...';
+      statusBar.classList.add('processing');
+      progressTrack.classList.add('active');
+    } else if (type === 'processing') {
+      statusBar.innerHTML = '<span class="spinner"></span> Running segmentation inference...';
+      statusBar.classList.add('processing');
+      progressTrack.classList.add('active');
+    } else if (type === 'success') {
+      statusBar.innerHTML = msg || '✓ Done';
+      statusBar.classList.add('success');
+    } else if (type === 'error') {
+      statusBar.innerHTML = msg || '⚠ Error';
+      statusBar.classList.add('error');
+    } else if (type === 'ready') {
+      statusBar.innerHTML = '◆ Image ready · Click "Remove Background" to process';
+      statusBar.classList.add('success');
+    }
+  }
+
+  function clearStatus() {
+    statusBar.className = 'status-bar';
+    statusBar.innerHTML = '';
+  }
+
+  function setProgress(pct) {
+    progressFill.style.width = pct + '%';
+    if (pct > 0) {
+      progressTrack.classList.add('active');
+    } else {
+      setTimeout(() => progressTrack.classList.remove('active'), 500);
+    }
+  }
+</script>
+</body>
+</html>
